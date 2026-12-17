@@ -1,0 +1,16 @@
+services:
+  investing:
+    build: .
+    command: ["python", "Investing/run_pipeline.py"]
+    volumes:
+      - ./Investing:/workspace/Investing
+      - ./tmp:/workspace/Investing/tmp
+    restart: "no"
+
+  yahoo:
+    build: .
+    command: ["python", "Yahoo/run_pipeline.py"]
+    volumes:
+      - ./Yahoo:/workspace/Yahoo
+      - ./tmp:/workspace/Yahoo/tmp
+    restart: "no"

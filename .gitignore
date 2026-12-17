@@ -1,0 +1,18 @@
+# Python generated files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime logs and temporary files
+*.log
+tmp/
+**/tmp/
+
+# Local virtual environments and editor state
+.venv/
+venv/
+.idea/
+.vscode/
+
+# Git internals from the pre-existing Yahoo checkout; Yahoo source files remain tracked
+Yahoo/.git/
