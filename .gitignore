@@ -16,3 +16,5 @@ venv/
 
 # Git internals from the pre-existing Yahoo checkout; Yahoo source files remain tracked
 Yahoo/.git/
+
+Yahoo/.git-backup/
