@@ -1,0 +1,12 @@
+eta=3.94436151794365+
+ -0.002277085068*n_KelLowLine_pct_le1p2 +
+ 0.3890754182845*n_MACD_H_26_h_pct_gt1p8_log +
+0.19358208328784*P12_Single_range_p10_cnt +
+-0.0474189151913*n_P24_low_pct_gt75_cap97 +
+-0.7373768003962*n_P60_S_rg_p90_cnt_le10_sqrt +
+0.81714016586051*n_Signal_26_h_pct_gt8_log +
+0.01190605402317*n_SMA_10_l_pct_gt80 +
+0.02359418975047*n_R_gt3 +
+-2.4449792575732*n_RSI_cap65_log +
+ 0.0505326989322*RSI_14_10TO60_cnt ;
+phat=eta;

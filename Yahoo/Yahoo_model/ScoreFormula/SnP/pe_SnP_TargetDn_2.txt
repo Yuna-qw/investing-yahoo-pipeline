@@ -1,0 +1,8 @@
+eta=-6.9684543309899+
+0.11423192578858*n_ATR_14_rg_pct_gt16 +
+ 0.7453234432224*i_KelLow_pct_gt90 +
+-0.0887902427891*n_KelRg_20_l_pct_le40 +
+0.47456068797968*n_MACD_H_26_h_pct_gt2_log +
+ 0.3439445391624*P12_low_cnt +
+0.26938579539155*P12_Single_range_p90_cnt ;
+phat=eta;

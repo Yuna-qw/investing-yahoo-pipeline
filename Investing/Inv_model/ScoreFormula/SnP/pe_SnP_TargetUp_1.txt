@@ -1,0 +1,12 @@
+eta=-2.1333589735995+
+-0.0605019100781*KelRg_20_CurLow_pct_sqrt +
+-0.3059666356034*n_P60_S_rg_p90_cnt_le3 +
+-0.0633794491819*n_P60_S_rg_p90_cnt_gt3 +
+-0.0042825799526*n_RSI_14_40TO90_cnt_sq +
+0.01354896648831*n_SMA_10_pct_gt95 +
+0.17406514774527*n_SMA_5_10_20_down_cnt_sqrt +
+0.00537872178561*n_Volty_30_CurLow_pct_gt9 +
+ 1.8972979667179*n_Volty_30_h_le50_log +
+0.40179566108428*n_Volty_30_h_gt50_log +
+0.47955560718889*n_Volty_30_l_log ;
+phat=eta;

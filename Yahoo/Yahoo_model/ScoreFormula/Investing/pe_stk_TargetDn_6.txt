@@ -1,0 +1,8 @@
+eta=-16.548640287471+
+ -0.016502228686*n_EMA_20_low_pct_le101 +
+-0.1610520568272*n_MACD_H_26_h_dt_le16 +
+5.86725411997058*n_MACD_H_26_h_dt_gt16_fl19_lg +
+1.08072986474466*P12_S_rg_p90_cnt_fl1_sqrt +
+1.40979515003414*Signal_26_pos_cnt_fl7_lg +
+ 0.8547968782903*Volty_30_low_sqrt ;
+phat=eta;

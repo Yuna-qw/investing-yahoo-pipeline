@@ -8,7 +8,7 @@ with (INVESTING_ROOT / "pipeline_config.json").open("r", encoding="utf-8") as _f
 EndDate = str(_settings.get("end_date", "202611"))
 OUTPUT_DIR = Path(__file__).resolve().parent / "raw_data" / f"investing.{EndDate}"
 
-PATH_TXT = str(INVESTING_ROOT / "ScoreFormula")
+PATH_TXT = str(INVESTING_ROOT / "Inv_model" / "ScoreFormula" / "Investing")
 TMP_PATH = INVESTING_ROOT / "tmp"
 
 CATEGORY = 'Inv'

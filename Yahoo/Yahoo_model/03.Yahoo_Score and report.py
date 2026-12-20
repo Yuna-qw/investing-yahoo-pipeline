@@ -16,7 +16,8 @@ def score_batch(df, model_idx, dep_name, path_txt, category):
     path_txt: pe文件存放路径
     category: 类别 (TSX)
     """
-    pe_filename = f"pe_{category}_{dep_name}.txt"
+    formula_category = "China" if category == "China" else "stk"
+    pe_filename = f"pe_{formula_category}_{dep_name}.txt"
     pe_path = os.path.join(path_txt, pe_filename)
 
     if not os.path.exists(pe_path):
