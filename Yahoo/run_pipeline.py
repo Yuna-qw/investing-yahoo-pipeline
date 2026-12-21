@@ -35,6 +35,7 @@ if __name__ == "__main__":
     overall = time.perf_counter()
     record(f"PIPELINE market={Yahoo_config.CATEGORY} month={Yahoo_config.EndDate} started")
     run_stage("download", ROOT / "Yahoo_download" / "1.yahoo_data_download.py", ROOT / "Yahoo_download")
+    run_stage("check downloaded data", ROOT / "Yahoo_download" / "3.check.py", ROOT / "Yahoo_download")
     run_stage("append raw files", MODEL / "00. Yahoo_Append Files.py", MODEL)
     run_stage("import and prepare", MODEL / "01.Yahoo_Import data.py", MODEL)
     run_stage("manipulation", MODEL / "02.Yahoo_Manipulation.py", MODEL)

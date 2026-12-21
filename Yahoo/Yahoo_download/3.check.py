@@ -1,21 +1,25 @@
 # coding: utf-8
+import calendar
 import os
+import sys
 import openpyxl
 import pandas as pd
 import datetime
-from util.time_design import time_justify
+from pathlib import Path
 
-now = datetime.datetime.now()
-end = datetime.datetime(now.year, now.month, 1) - datetime.timedelta(days=1)
-endDate = time_justify()
-if end.month >= 10:
-    upDate = str(end.year) + "." + str(end.month)
-else:
-    upDate = str(end.year) + ".0" + str(end.month)
+BASE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE_DIR.parent / "Yahoo_model"))
+import Yahoo_config
+
+EndDate = Yahoo_config.EndDate
+end_year, end_month = int(EndDate[:4]), int(EndDate[4:])
+end = datetime.date(end_year, end_month, calendar.monthrange(end_year, end_month)[1])
+endDate = end.strftime("%Y-%m-%d")
+upDate = f"{end_year}.{end_month:02d}"
 
 import pandas as pd
 
-filename = 'master_symbol_v1.6_2023.03.xlsx'  # 请确保文件是 .xlsx 格式
+filename = BASE_DIR / 'master_symbol_v1.6_2023.03.xlsx'  # 请确保文件是 .xlsx 格式
 data = pd.ExcelFile(filename, engine='openpyxl')  # 使用 openpyxl 引擎来读取 Excel 文件
 sheet_names = data.sheet_names
 
@@ -47,10 +51,17 @@ def check(delete=False):
     """
     # 检查股票的日期更新
     countries = ['Shanghai_Shenzhen', 'Snp500_Ru1000', 'TSX']
-    source = r'new_csv\\'
     for country in countries:
-        path = source + country # 国家股票数据文件夹的路径
-        file = os.listdir(path) # 获取文件夹中的所有文件
+        category = Yahoo_config.DOWNLOAD_COUNTRY_MARKETS[country]
+        market_dirs = Yahoo_config.existing_market_data_dirs(category, EndDate)
+        if not market_dirs:
+            print(f"{country}: raw data directory not found for {EndDate}; skipped")
+            continue
+        files = {}
+        for market_dir in market_dirs:
+            for item in sorted(market_dir.glob("*.csv")):
+                files.setdefault(item.name, item)
+        file = list(files.values())
 
         success = 0  # 下载成功的股票数量
         unproper = 0  # 不符合月份条件的股票数量
@@ -58,19 +69,18 @@ def check(delete=False):
         print(country)
         fail_list = [] # 不符合条件的股票文件列表
 
-        for filename in file:
-            filename = os.path.join(path, filename)
-            df = pd.read_csv(filename)
+        for data_file in file:
+            df = pd.read_csv(data_file)
             date = df.values[-1][0]
             success = success + 1
             if date != endDate:  # 如果最新日期与指定的结束日期不一致
-                fail_list.append(filename)
+                fail_list.append(data_file)
                 unproper = unproper + 1
 
         # 最后，删除不符合条件的股票
         if delete:
-            for filename in fail_list:
-                os.remove(filename)
+            for data_file in fail_list:
+                data_file.unlink()
         print("下载成功的股票数量：" + str(success))
         print("不符合月份条件的股票数量：" + str(unproper))
 
@@ -83,10 +93,15 @@ def sum():
 
     """
 
-    filename = openpyxl.load_workbook("QC_report_" + upDate + ".xlsx")
+    report_path = BASE_DIR / ("QC_report_" + upDate + ".xlsx")
+    if report_path.is_file():
+        filename = openpyxl.load_workbook(report_path)
+    else:
+        filename = openpyxl.Workbook()
+        filename.active.title = "Summary_cnt"
     if "Summary_cnt" not in filename.sheetnames:
         filename.create_sheet("Summary_cnt", 0)
-        filename.save("QC_report_" + upDate + ".xlsx")
+        filename.save(report_path)
 
     s = filename['Summary_cnt'] # 获取Summary_cnt工作表
     s['A1'] = "country"
@@ -99,7 +114,6 @@ def sum():
     filename.save("QC_report_" + upDate + ".xlsx")
 
     countries = ['Shanghai_Shenzhen', 'Snp500_Ru1000', 'TSX']
-    source = r'new_csv\\' # 股票数据文件夹的路径
     n = 0
 
     for country in countries:
@@ -108,16 +122,20 @@ def sum():
             if row['currently use'] == 'yes':
                 t_mus = t_mus + 1
 
-        path = source + country
-        file = os.listdir(path)
+        category = Yahoo_config.DOWNLOAD_COUNTRY_MARKETS[country]
+        market_dirs = Yahoo_config.existing_market_data_dirs(category, EndDate)
+        files = {}
+        for market_dir in market_dirs:
+            for item in sorted(market_dir.glob("*.csv")):
+                files.setdefault(item.name, item)
+        file = list(files.values())
         # t_down为总共下载的股票数量
         t_down = 0
         # dow_yes为下载到正确月份的股票数量
         dow_yes = 0
 
-        for filename in file:
-            filename = os.path.join(path, filename)
-            df = pd.read_csv(filename)
+        for data_file in file:
+            df = pd.read_csv(data_file)
             date = df.values[-1][0]
             # 获取最后一行的日期，并将其转换为日期格式
             date = pd.to_datetime(df.values[-1][0]).strftime('%Y-%m-%d')  # 转换为字符串格式 "YYYY-MM-DD"
@@ -126,7 +144,7 @@ def sum():
             if date == endDate:
                 dow_yes = dow_yes + 1
 
-        filename = openpyxl.load_workbook("QC_report_" + upDate + ".xlsx")
+        filename = openpyxl.load_workbook(report_path)
         sheet = filename["Summary_cnt"]
         sheet['A' + str(n + 2)] = country # 设置国家单元格的值
         sheet['B' + str(n + 2)] = t_mus # 设置所需下载的股票总数量单元格的值
@@ -137,12 +155,7 @@ def sum():
         sheet['C4'] = 220
         filename.save("QC_report_" + upDate + ".xlsx")
 
-flag = False
-
 if __name__ == '__main__':
-    if flag:
-        # 最后删除不符合月份条件的股票时，将delete值改为True
-        check(delete=False)
-    else:
-        # 每个月首次运行sum时，生成总结文件Qc_tabl e.xlsx
-        sum()
+    # Validate the configured month's raw-data directories, then refresh the summary.
+    check(delete=False)
+    sum()
