@@ -19,13 +19,13 @@ print(f"yfinance 版本: {yf.__version__}")
 fail_download = {'Shanghai_Shenzhen': [], 'Snp500_Ru1000': [], 'TSX': []}
 BASE_DIR = Path(__file__).resolve().parent
 RAW_DATA_DIR = BASE_DIR / 'input' / 'raw_data'
-COUNTRY_DIR = {'Shanghai_Shenzhen': 'China', 'Snp500_Ru1000': 'Snp', 'TSX': 'TSX'}
+COUNTRY_DIR = Yahoo_config.DOWNLOAD_COUNTRY_MARKETS
 
 
 def output_directory(data_name, end_date):
     """Return raw_data/<market>.<YYYYMM> for the month being downloaded."""
     month = end_date.strftime('%Y%m')
-    return RAW_DATA_DIR / f'{COUNTRY_DIR[data_name]}.{month}'
+    return Yahoo_config.market_data_dir(COUNTRY_DIR[data_name], month)
 
 
 def downloader(ticker, data_name, start_date, end_date, sleep_time=1, repeat=3, option=None):
@@ -246,7 +246,11 @@ def download(data_option=0, use_threads=1, sleep_time=1, repeat=1, download_opti
                 continue
             # 检查股票是否已下载，以及最后一个日期是否是上个月的月底
             filename = output_directory(data_name, end_date) / f'{ticker}.csv'
-            if os.path.exists(filename):
+            existing_filename = Yahoo_config.find_market_data_file(
+                COUNTRY_DIR[data_name], end_date.strftime('%Y%m'), f'{ticker}.csv'
+            )
+            if existing_filename is not None:
+                filename = existing_filename
                 d = pd.read_csv(filename)
                 if not d.empty and d.iloc[-1, 0] == endDate:
                     continue

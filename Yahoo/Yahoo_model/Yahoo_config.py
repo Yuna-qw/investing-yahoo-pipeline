@@ -19,7 +19,42 @@ CATEGORY = _pipeline_settings.get("market", "SnP")
 if CATEGORY not in {"TSX", "SnP", "China"}:
     raise ValueError("pipeline_config.json 的 market 必须是 TSX、SnP 或 China")
 MARKET_DOWNLOAD_NAME = {"TSX": "TSX", "SnP": "Snp500_Ru1000", "China": "Shanghai_Shenzhen"}[CATEGORY]
-RAW_MARKET_DIR = RAW_DATA_ROOT / f"{CATEGORY}.{EndDate}"
+DOWNLOAD_COUNTRY_MARKETS = {
+    "Shanghai_Shenzhen": "China",
+    "Snp500_Ru1000": "SnP",
+    "TSX": "TSX",
+}
+MARKET_DIR_ALIASES = {"SnP": ("Snp", "SNP"), "TSX": ("Tsx", "tsx"), "China": ("china",)}
+
+
+def market_data_dir(category, end_date=EndDate):
+    """Canonical raw-data directory, preserving the market's required casing."""
+    if category not in MARKET_DIR_ALIASES:
+        raise ValueError(f"Unknown Yahoo market: {category}")
+    return RAW_DATA_ROOT / f"{category}.{end_date}"
+
+
+def market_data_dir_candidates(category, end_date=EndDate):
+    """Canonical directory first, followed by known legacy case variants."""
+    canonical = market_data_dir(category, end_date)
+    return (canonical, *(RAW_DATA_ROOT / f"{name}.{end_date}" for name in MARKET_DIR_ALIASES[category]))
+
+
+def existing_market_data_dirs(category, end_date=EndDate):
+    """Return existing canonical/legacy directories without moving or deleting data."""
+    return tuple(path for path in market_data_dir_candidates(category, end_date) if path.is_dir())
+
+
+def find_market_data_file(category, end_date, filename):
+    """Prefer canonical data, then read a legacy-cased file without rewriting it."""
+    for directory in market_data_dir_candidates(category, end_date):
+        candidate = directory / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+RAW_MARKET_DIR = market_data_dir(CATEGORY, EndDate)
 DATA_ROOT = RAW_DATA_ROOT
 MARKET_OUTPUT_ROOT = OUTPUT_ROOT / CATEGORY
 RUN_OUTPUT_DIR = MARKET_OUTPUT_ROOT / EndDate
