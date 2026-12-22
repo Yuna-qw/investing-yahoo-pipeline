@@ -1,4 +1,5 @@
 from pathlib import Path
+import csv
 import json
 import numpy as np
 
@@ -52,6 +53,26 @@ def find_market_data_file(category, end_date, filename):
         if candidate.is_file():
             return candidate
     return None
+
+
+def ticker_csv_is_current(path, end_date):
+    """Check that the downloaded history ends with a data row for the target date."""
+    if path is None:
+        return False
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.reader(stream, strict=True)
+            header = next(rows, [])
+            required = {"Date", "Open", "High", "Low", "Close", "Adj Close", "Volume"}
+            if not required.issubset(header) or header[0] != "Date":
+                return False
+            last_row = next(rows, [])
+            for row in rows:
+                if row:
+                    last_row = row
+            return len(last_row) == len(header) and last_row[0] == end_date
+    except (OSError, UnicodeError, csv.Error):
+        return False
 
 
 RAW_MARKET_DIR = market_data_dir(CATEGORY, EndDate)

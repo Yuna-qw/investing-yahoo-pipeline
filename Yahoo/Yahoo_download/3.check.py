@@ -6,6 +6,8 @@ import openpyxl
 import pandas as pd
 import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile
 
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR.parent / "Yahoo_model"))
@@ -17,22 +19,9 @@ end = datetime.date(end_year, end_month, calendar.monthrange(end_year, end_month
 endDate = end.strftime("%Y-%m-%d")
 upDate = f"{end_year}.{end_month:02d}"
 
-import pandas as pd
-
 filename = BASE_DIR / 'master_symbol_v1.6_2023.03.xlsx'  # 请确保文件是 .xlsx 格式
-data = pd.ExcelFile(filename, engine='openpyxl')  # 使用 openpyxl 引擎来读取 Excel 文件
-sheet_names = data.sheet_names
-
-# 读取不同的工作表
-data_1 = pd.read_excel(filename, sheet_name=sheet_names[2], engine='openpyxl')  # Shanghai_Shenzhen
-data_1.name = sheet_names[2]
-data_2 = pd.read_excel(filename, sheet_name=sheet_names[1], engine='openpyxl')  # Snp500_Ru1000
-data_2.name = sheet_names[1]
-data_3 = pd.read_excel(filename, sheet_name=sheet_names[3], engine='openpyxl')  # TSX
-data_3.name = sheet_names[3]
-
-
-_data = [data_1, data_2, data_3]
+with pd.ExcelFile(filename, engine='openpyxl') as master:
+    _data = [master.parse(sheet_name=sheet) for sheet in ('Shanghai_Shenzhen', 'Snp500_Ru1000', 'TSX')]
 
 
 def check(delete=False):
@@ -94,24 +83,21 @@ def sum():
     """
 
     report_path = BASE_DIR / ("QC_report_" + upDate + ".xlsx")
-    if report_path.is_file():
+    try:
         filename = openpyxl.load_workbook(report_path)
-    else:
+    except (FileNotFoundError, BadZipFile, KeyError):
         filename = openpyxl.Workbook()
         filename.active.title = "Summary_cnt"
     if "Summary_cnt" not in filename.sheetnames:
         filename.create_sheet("Summary_cnt", 0)
-        filename.save(report_path)
 
-    s = filename['Summary_cnt'] # 获取Summary_cnt工作表
-    s['A1'] = "country"
-    s['B1'] = "tickers of master_sheet"
-    s['C1'] = "threshold"
-    s['D1'] = "total downloaded"
-    s['E1'] = endDate
+    sheet = filename['Summary_cnt'] # 获取Summary_cnt工作表
+    sheet['A1'] = "country"
+    sheet['B1'] = "tickers of master_sheet"
+    sheet['C1'] = "threshold"
+    sheet['D1'] = "total downloaded"
+    sheet['E1'] = endDate
     print(endDate)  # 调试输出，确保它是正确的日期
-
-    filename.save("QC_report_" + upDate + ".xlsx")
 
     countries = ['Shanghai_Shenzhen', 'Snp500_Ru1000', 'TSX']
     n = 0
@@ -144,16 +130,20 @@ def sum():
             if date == endDate:
                 dow_yes = dow_yes + 1
 
-        filename = openpyxl.load_workbook(report_path)
-        sheet = filename["Summary_cnt"]
         sheet['A' + str(n + 2)] = country # 设置国家单元格的值
         sheet['B' + str(n + 2)] = t_mus # 设置所需下载的股票总数量单元格的值
         sheet['C' + str(n + 2)] = int(0.9 * t_mus) # 设置阈值单元格的值
         sheet['D' + str(n + 2)] = t_down # 设置总共下载的股票数量单元格的值
         sheet['E' + str(n + 2)] = dow_yes # 设置下载到正确月份的股票数量单元格的值
         n = n + 1
-        sheet['C4'] = 220
-        filename.save("QC_report_" + upDate + ".xlsx")
+    sheet['C4'] = 220
+    with NamedTemporaryFile(dir=report_path.parent, suffix=".xlsx", delete=False) as stream:
+        temp_report = Path(stream.name)
+    try:
+        filename.save(temp_report)
+        temp_report.replace(report_path)
+    finally:
+        temp_report.unlink(missing_ok=True)
 
 if __name__ == '__main__':
     # Validate the configured month's raw-data directories, then refresh the summary.

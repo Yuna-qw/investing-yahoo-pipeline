@@ -51,7 +51,7 @@ def downloader(ticker, data_name, start_date, end_date, sleep_time=1, repeat=3, 
                     period="max",
                     interval="1d",
                     start=start_date,
-                    end=end_date,
+                    end=end_date + datetime.timedelta(days=1),
                     prepost=False,
                     actions=False,
                     auto_adjust=False,
@@ -82,21 +82,9 @@ def downloader(ticker, data_name, start_date, end_date, sleep_time=1, repeat=3, 
             if option == 0 and 'e_yf' in locals(): # 检查 yfinance 是否失败且 option 是否为 0
                 continue # 如果 option 为 0，则跳过此重试的 requests 尝试
             try:
-                # 重新计算 yfinance 时间范围，确保结束日期是上个月的最后一天
-                today = datetime.date.today()
-                # 确定上个月的最后一天
-                if today.month == 1:
-                    # 如果当前月份是 1 月，则上个月是上一年的 12 月
-                    target_month = 12
-                    target_year = today.year - 1
-                else:
-                    target_month = today.month - 1
-                    target_year = today.year
-                target_day = monthrange(target_year, target_month)[1]
-                req_end_date = datetime.date(target_year, target_month, target_day)
                 start_unix = int(time.mktime(start_date.timetuple()))
-                # Yahoo Finance API 的 end_unix 通常是独占的，所以加一天然后减去 1 秒
-                end_unix = int(time.mktime((req_end_date + datetime.timedelta(days=1)).timetuple())) - 1
+                # period2 is exclusive. Include the entire configured final day.
+                end_unix = int(time.mktime((end_date + datetime.timedelta(days=1)).timetuple()))
                 url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?period1={start_unix}&period2={end_unix}&interval=1d&events=div%2Csplits"
                 headers = {
                     "User-Agent": "Mozilla/5.0",
@@ -228,7 +216,7 @@ def download(data_option=0, use_threads=1, sleep_time=1, repeat=1, download_opti
         monthrange(configured_month.year, configured_month.month)[1],
     )
 
-    end_date = end # 用于 yfinance 的 end 参数，它是独占的
+    end_date = end
 
     # 格式化 endDate 用于检查现有文件
     endDate = end.strftime('%Y-%m-%d')
@@ -244,16 +232,12 @@ def download(data_option=0, use_threads=1, sleep_time=1, repeat=1, download_opti
             # 只下载标记为 'currently use' 的股票
             if row['currently use'] != 'yes':
                 continue
-            # 检查股票是否已下载，以及最后一个日期是否是上个月的月底
-            filename = output_directory(data_name, end_date) / f'{ticker}.csv'
+            # Reuse history that already ends on the configured month-end.
             existing_filename = Yahoo_config.find_market_data_file(
                 COUNTRY_DIR[data_name], end_date.strftime('%Y%m'), f'{ticker}.csv'
             )
-            if existing_filename is not None:
-                filename = existing_filename
-                d = pd.read_csv(filename)
-                if not d.empty and d.iloc[-1, 0] == endDate:
-                    continue
+            if Yahoo_config.ticker_csv_is_current(existing_filename, endDate):
+                continue
             # 使用线程或不使用
             if use_threads == 1:
                 t = threading.Thread(target=downloader, args=(ticker, data_name, start_date, end_date),
