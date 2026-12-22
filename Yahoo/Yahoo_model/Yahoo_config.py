@@ -80,8 +80,8 @@ DATA_ROOT = RAW_DATA_ROOT
 MARKET_OUTPUT_ROOT = OUTPUT_ROOT / CATEGORY
 RUN_OUTPUT_DIR = MARKET_OUTPUT_ROOT / EndDate
 
-TSX_PATH_TXT = str(MODEL_ROOT / "ScoreFormula" / "Investing")
-SnP_PATH_TXT = str(MODEL_ROOT / "ScoreFormula" / "Investing")
+TSX_PATH_TXT = str(MODEL_ROOT / "ScoreFormula" / "TSX")
+SnP_PATH_TXT = str(MODEL_ROOT / "ScoreFormula" / "SnP")
 China_PATH_TXT = str(MODEL_ROOT / "ScoreFormula" / "China")
 
 PATH_sector = str(MODEL_ROOT / "sector.xlsx")

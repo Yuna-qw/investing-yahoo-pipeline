@@ -16,13 +16,8 @@ def score_batch(df, model_idx, dep_name, path_txt, category):
     path_txt: pe文件存放路径
     category: 类别 (TSX)
     """
-    formula_category = "China" if category == "China" else "stk"
-    pe_filename = f"pe_{formula_category}_{dep_name}.txt"
+    pe_filename = f"pe_{category}_{dep_name}.txt"
     pe_path = os.path.join(path_txt, pe_filename)
-
-    if not os.path.exists(pe_path):
-        print(f"Warning: {pe_filename} not found. Skipping.")
-        return df
 
     with open(pe_path, 'r') as f:
         sas_code = f.read()
@@ -31,8 +26,7 @@ def score_batch(df, model_idx, dep_name, path_txt, category):
     # re.S 让点号 . 可以匹配换行符
     match = re.search(r'eta\s*=\s*(.*?);', sas_code, re.S | re.I)
     if not match:
-        print(f"Error: Could not find 'eta =' formula in {pe_filename}")
-        return df
+        raise ValueError(f"Could not find 'eta =' formula in {pe_path}")
 
     formula = match.group(1)
 
@@ -53,9 +47,9 @@ def score_batch(df, model_idx, dep_name, path_txt, category):
         print(f" Successfully scored model {model_idx} ({dep_name}).")
 
     except Exception as e:
-        print(f"Error scoring {dep_name}: {e}")
+        print(f"Error scoring {category} {dep_name} with {pe_path}: {e}")
         print(f"Failed Formula snapshot: {formula}")
-        raise e
+        raise
     return df
 
 
