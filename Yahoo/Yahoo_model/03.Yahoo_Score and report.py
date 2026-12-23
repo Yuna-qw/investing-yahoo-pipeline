@@ -1,3 +1,7 @@
+from contextlib import contextmanager
+from math import isinf
+from zipfile import BadZipFile, ZipFile
+
 import pandas as pd
 import numpy as np
 from pathlib import Path
@@ -306,17 +310,16 @@ def optimize_floats(df):
 
 
 
-def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=1):
-    all_summary_list = []
-    all_bymon_list = []
-    rpt_sc_dict = {}
+def report_char_columns():
+    indices = range(1, 15 if CATEGORY == "TSX" else 13)
+    return [f"{prefix}{i}" for prefix in ("char", "charWgt") for i in indices]
 
-    if keepvar_dict is None:
-        keepvar_dict = {}
 
-    outmon_df.columns = outmon_df.columns.str.strip()
+def report_segments(outdata_df, sector_df, deplist, keepvar_dict, segment_ids):
+    char_cols = report_char_columns()
     sector_df.columns = sector_df.columns.str.strip()
-
+    if CATEGORY == "China":
+        decision = pd.read_excel(Yahoo_config.PATH_decision, na_filter=False)
     sector_clean = (
         sector_df.drop_duplicates(subset=["Yahoo_adj_Ticker_symbol"]).copy()
         if "Yahoo_adj_Ticker_symbol" in sector_df.columns
@@ -346,10 +349,8 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
     if "Segment" not in processed_df.columns:
         processed_df["Segment"] = 1
 
-    # 循环 8 个 Segment
-    for idx, bad_var in enumerate(deplist, start=1):
-        segment_id = idx
-        p_bad_var = f"P_{bad_var}"
+    for segment_id in segment_ids:
+        bad_var = deplist[segment_id - 1]
 
         if processed_df["Segment"].nunique() > 1:
             seg_mask = processed_df["Segment"].astype(str) == str(segment_id)
@@ -385,14 +386,9 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
                 score_all[wgt_name] = np.nan
 
 
-        if CATEGORY == 'TSX':  i = 15
-        elif CATEGORY == 'SnP':  i = 13
-        elif CATEGORY == 'China':  i = 13
-        for n in range(1, i):
-            if f"char{n}" not in score_all.columns:
-                score_all[f"char{n}"] = np.nan
-            if f"charWgt{n}" not in score_all.columns:
-                score_all[f"charWgt{n}"] = np.nan
+        for col in char_cols:
+            if col not in score_all.columns:
+                score_all[col] = np.nan
 
 
         if "SubCategory" in score_all.columns:
@@ -418,7 +414,6 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
                 score_all = score_all.sort_values(["Ticket", "YearMon"])
 
         if CATEGORY == 'China':
-            decision = pd.read_excel(getattr(Yahoo_config, f'PATH_decision'),na_filter=False)
             score_all["Code"] = pd.to_numeric(
                 score_all["SubCategory"].astype(str).str.slice(0, 6), errors="coerce"
             )
@@ -538,9 +533,6 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
             "R_ALL_P_TargetDn_"
         )
 
-        char_cols = [f"char{n}" for n in range(1, i)] + [
-            f"charWgt{n}" for n in range(1, i)
-        ]
         if CATEGORY == 'China':
             expected_cols = (
                     [
@@ -634,10 +626,20 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
             if c not in score_all.columns:
                 score_all[c] = np.nan
 
-        score_all = score_all.reset_index(drop=True)
-        rpt_sc_dict[segment_id] = score_all[expected_cols].copy()
+        yield segment_id, score_all[expected_cols]
 
 
+def reporting_batch(outdata_df, outmon_df, sector_df, deplist, keepvar_dict, oot=1):
+    all_summary_list = []
+    all_bymon_list = []
+    char_cols = report_char_columns()
+    outmon_df.columns = outmon_df.columns.str.strip()
+
+    for segment_id, score_all in report_segments(
+        outdata_df, sector_df, deplist, keepvar_dict, range(1, len(deplist) + 1)
+    ):
+        bad_var = deplist[segment_id - 1]
+        p_bad_var = f"P_{bad_var}"
         if bad_var in score_all.columns and p_bad_var in score_all.columns:
             active_char_cols = [c for c in char_cols if c in score_all.columns]
             global_mean = score_all[
@@ -762,11 +764,7 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
         else pd.DataFrame()
     )
 
-    full_char_mean_cols = []
-    for num in range(1, i):
-        full_char_mean_cols.append(f"char{num}_Mean")
-    for num in range(1, i):
-        full_char_mean_cols.append(f"charWgt{num}_Mean")
+    full_char_mean_cols = [f"{col}_Mean" for col in char_cols]
 
     for col in full_char_mean_cols:
         if not char_by_mon_df.empty and col not in char_by_mon_df.columns:
@@ -798,468 +796,119 @@ def reporting_batch(outdata_df, outmon_df, sector_df, deplist,keepvar_dict, oot=
         final_all_cols = ["Segment", "Target", "bad", "prediction"] + full_char_mean_cols
         char_all_df = char_all_df[final_all_cols]
 
-    return char_all_df, char_by_mon_df, rpt_sc_dict
+    return char_all_df, char_by_mon_df
 
 
-def pandas_to_excel_local(df, writer, sheet_name, start_cell, columns_to_write, OOT=0):
-    """
-    :param df: 数据源 DataFrame
-    :param writer: pd.ExcelWriter 实例
-    :param sheet_name: 写入的 Sheet 名字
-    :param start_cell: 起始单元格，例如 'A4' 或 'AF13'
-    :param columns_to_write: 需要写入的列名列表
-    """
-    # 过滤出表中确实存在的列
-    valid_cols = [c for c in columns_to_write if c in df.columns]
-    if not valid_cols:
-        return
-
-    sub_df = df[valid_cols].copy()
-    #sub_df = sub_df.fillna(99)
-
-    # 解析 Excel 单元格坐标 (例如 "AF13" -> 13行, AF列)
-    # 提取开头的字母部分
-    col_letters = "".join(filter(str.isalpha, start_cell)).upper()
-    # 提取后面的数字部分
-    row_number = int("".join(filter(str.isdigit, start_cell)))
-
-    # 将 Excel 字母列号转换为从 0 开始的数字索引 (A->0, Z->25, AA->26...)
-    col_index = 0
-    for char in col_letters:
-        col_index = col_index * 26 + (ord(char) - ord("A") + 1)
-    col_index -= 1
-
-    # 转换成 pandas 的 startrow 和 startcol (Pandas 从 0 开始算计数)
-    startrow = row_number - 1
-    startcol = col_index
+def workbook_is_complete(path):
+    try:
+        with ZipFile(path) as workbook:
+            return workbook.getinfo("xl/workbook.xml").file_size > 0
+    except (OSError, BadZipFile, KeyError):
+        return False
 
 
-    if OOT == 1:
-        if sheet_name in writer.sheets:
-            worksheet = writer.sheets[sheet_name]
-        else:
-            workbook = writer.book
-            worksheet = workbook.add_worksheet(sheet_name)
-            writer.sheets[sheet_name] = worksheet
-
-        clean_df = sub_df.astype(object).where(sub_df.notna(), None)
-
-        # 写入表头
-        worksheet.write_row(startrow, startcol, clean_df.columns.tolist())
-        # 逐行流式写入数据
-        current_row = startrow + 1
-        for row in clean_df.itertuples(index=False, name=None):
-            worksheet.write_row(current_row, startcol, row)
-            current_row += 1
-
-    else:
-        sub_df.to_excel(
-            writer,
-            sheet_name=sheet_name,
-            startrow=startrow,
-            startcol=startcol,
-            index=False,
-            header=True,
-        )
+@contextmanager
+def report_writer(path, **options):
+    # Publish only a closed workbook. A killed export leaves the target ready for retry.
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging_dir:
+        staging_path = Path(staging_dir) / path.name
+        with pd.ExcelWriter(
+            staging_path, engine="xlsxwriter", engine_kwargs={"options": options}
+        ) as writer:
+            yield writer
+        staging_path.replace(path)
 
 
-
-def report_to_excel(
-    outyear_df,
-    outmon_df,
-    char_bymon_df,
-    rpt_sc_dict,
-    start_seg,
-    end_seg,
-    keepvar_dict,
-    excel_path1 ,
-    excel_path2,
-):
-    deplist = [
-        "TargetUp_1",
-        "TargetUp_2",
-        "TargetUp_6",
-        "TargetUp_7",
-        "TargetDn_1",
-        "TargetDn_2",
-        "TargetDn_6",
-        "TargetDn_7",
+def write_report1(excel_path, outyear_df, outmon_df, char_bymon_df, deplist):
+    print(f"report1: {excel_path} ...", flush=True)
+    model_cols = [
+        f"{prefix}{dep}"
+        for dep in deplist
+        for prefix in ("", "P_", "no_", "i_Warn_G_", "i_Warn_S_", "i_Warn_vL1P_", "i_Warn_")
     ]
+    round_rules = {col: 4 for dep in deplist for col in (dep, f"P_{dep}")}
+    round_rules.update({"up1_vs_dn5": 2, "up3_vs_dn5": 2})
 
-    block_cols_dict = {}
-    all_model_cols = []
-    for d in deplist:
-        cols = [
-            f"{d}",
-            f"P_{d}",
-            f"no_{d}",
-            f"i_Warn_G_{d}",
-            f"i_Warn_S_{d}",
-            f"i_Warn_vL1P_{d}",
-            f"i_Warn_{d}",
-        ]
-        block_cols_dict[d] = cols
-        all_model_cols.extend(cols)
+    with report_writer(excel_path) as writer:
+        for name, data in (("warn_yr", outyear_df), ("warn_mon", outmon_df)):
+            data = data.copy()
+            for col in model_cols:
+                if col not in data.columns:
+                    data[col] = 0
+            numeric = data.select_dtypes(include="number").columns
+            data[numeric] = data[numeric].fillna(99)
+            data.round(round_rules).to_excel(writer, sheet_name=name, startrow=3, index=False)
 
-    warn_year_df = outyear_df.copy()
-    warn_month_df = outmon_df.copy()
-    char_mon_df = char_bymon_df.copy()
-
-    for col in all_model_cols:
-        if col not in warn_year_df.columns:
-            warn_year_df[col] = 0
-        if col not in warn_month_df.columns:
-            warn_month_df[col] = 0
-
-    # 将表中的 NaN 缺失值洗成 99
-    for df in [warn_year_df, warn_month_df, char_mon_df]:
-        num_cols = df.select_dtypes(include=["number"]).columns
-        df[num_cols] = df[num_cols].fillna(99)
-
-
-
-    print(f"report1: {excel_path1} ...")
-    with pd.ExcelWriter(excel_path1, engine="xlsxwriter") as writer1:
-        # round_rules
-        round_rules = {}
-        for d in deplist:
-            round_rules[f"{d}"] = 4
-            round_rules[f"P_{d}"] = 4
-        round_rules.update({"up1_vs_dn5": 2, "up3_vs_dn5": 2})
-
-        yr_cols = list(warn_year_df.columns)
-        pandas_to_excel_local(
-            warn_year_df.round(round_rules),
-            writer1,
-            "warn_yr",
-            "A4",
-            yr_cols,
-        )
-
-        mon_cols = list(warn_month_df.columns)
-        pandas_to_excel_local(
-            warn_month_df.round(round_rules),
-            writer1,
-            "warn_mon",
-            "A4",
-            mon_cols,
-        )
-
-
-        for i in range(start_seg, end_seg + 1):
-            seg_data = char_mon_df[char_mon_df["Segment"] == i]
-            if seg_data.empty:
-                continue
-            sheet_name = f"seg_{i}"
-
-            round_rules = {"Bad_F12M": 4, "bad": 4, "prediction": 4}
-            round_rules.update(
-                {c: 2 for c in seg_data.columns if "char" in c.lower()}
-            )
-
-            all_export_cols = list(seg_data.columns)
-            pandas_to_excel_local(
-                seg_data.round(round_rules), writer1, sheet_name, "A13", all_export_cols,
-            )
-    print(f"report1完成")
-
-
-    print(f"report2: {excel_path2} ...")
-    # rpt_sc_dict 调整列顺序导出 report2
-    with pd.ExcelWriter(excel_path2, engine="xlsxwriter") as writer2:
-        for i in range(start_seg, end_seg + 1):
-            detail_df = rpt_sc_dict.get(i)
-            if detail_df is None:
-                print(f"找不到 Segment {i} 的数据缓存")
-                continue
-
-            detail_df_filtered = detail_df[
-                detail_df["Segment"].astype(str) == str(i)
-                ].copy()
-
-            if detail_df_filtered.empty:
-                print(f"过滤后 Segment {i} 的数据为空，请检查输入源！")
-                continue
-
-            sheet_name = f"data_{i}"
-            ind_bad = deplist[i - 1]
-
-            # 拼接所有 Block 的列名顺序
-            block1_cols = [
-                "Segment", "Target", "Ticket", "YearMon", "Year", "Month",
-                "D_mobs", "i_actual", "i_portfolio", "SubCategory", "Close","Adj_Close",
-                "volume", "CapFloat", "voting", "i_up", "i_dn", "up1_vs_dn5", "up3_vs_dn5"
-            ]
-
-            block2_cols = [
-                "yahoo_Sector", "yahoo_Industry", "Investment_Style",
-                "Economic_Moat_adj", "Trend", "Beta"
-            ]
-
-            block3_cols = [ind_bad] + [c for c in detail_df_filtered.columns if c.startswith("P_")]
-            if len(block3_cols) == 1:
-                block3_cols = [ind_bad] + [f"P_{d}" for d in deplist]
-
-            block4_cols = [c for c in detail_df_filtered.columns if c.startswith("R_P_")] or [f"R_P_{d}" for d in
-                                                                                              deplist]
-            block5_cols = [c for c in detail_df_filtered.columns if c.startswith("R_All_P_")] or [f"R_All_P_{d}" for d
-                                                                                                  in deplist]
-
-            # 包含了所有的 char 和 charWgt 列
-            block6_cols = [
-                c for c in detail_df_filtered.columns if "char" in c.lower()
-            ]
-
-            current_keepvars = keepvar_dict.get(i, [])
-            block7_cols = [c for c in current_keepvars if c in detail_df_filtered.columns]
-
-            # 合并所有需要导出的列（按顺序）
-            all_export_cols = block1_cols + block2_cols + block3_cols + block4_cols + block5_cols + block6_cols + block7_cols
-
-            all_export_cols = list(dict.fromkeys(all_export_cols))
-            all_export_cols = [c for c in all_export_cols if c in detail_df_filtered.columns]
-
-
-            export_df = detail_df_filtered[all_export_cols].copy()
-            # 对指定列 round(2)
-            detail_round_rules = {"up1_vs_dn5": 2, "up3_vs_dn5": 2}
-            for col, decimals in detail_round_rules.items():
-                if col in export_df.columns:
-                    export_df[col] = export_df[col].round(decimals)
-
-            # 对 block3 (P_ 列及 ind_bad)  round(4)
-            for col in block3_cols:
-                if col in export_df.columns and pd.api.types.is_numeric_dtype(export_df[col]):
-                    export_df[col] = export_df[col].round(4)
-
-
-            pandas_to_excel_local(
-                export_df, writer2, sheet_name, "A13", all_export_cols,
-            )
-
-    print("report 2 完成")
-
-
-
-def China_report_to_excel(
-    outyear_df,
-    outmon_df,
-    char_bymon_df,
-    rpt_sc_dict,
-    start_seg,
-    end_seg,
-    keepvar_dict,
-    excel_path1,
-    excel_path2a,
-    excel_path2b,
-):
-    deplist = [
-        "TargetUp_1",
-        "TargetUp_2",
-        "TargetUp_6",
-        "TargetUp_7",
-        "TargetDn_1",
-        "TargetDn_2",
-        "TargetDn_6",
-        "TargetDn_7",
-    ]
-
-    block_cols_dict = {}
-    all_model_cols = []
-    for d in deplist:
-        cols = [
-            f"{d}",
-            f"P_{d}",
-            f"no_{d}",
-            f"i_Warn_G_{d}",
-            f"i_Warn_S_{d}",
-            f"i_Warn_vL1P_{d}",
-            f"i_Warn_{d}",
-        ]
-        block_cols_dict[d] = cols
-        all_model_cols.extend(cols)
-
-    warn_year_df = outyear_df.copy()
-    warn_month_df = outmon_df.copy()
-    char_mon_df = char_bymon_df.copy()
-
-    for col in all_model_cols:
-        if col not in warn_year_df.columns:
-            warn_year_df[col] = 0
-        if col not in warn_month_df.columns:
-            warn_month_df[col] = 0
-
-    # 将表中的 NaN 缺失值洗成 99
-    for df in [warn_year_df, warn_month_df, char_mon_df]:
-        num_cols = df.select_dtypes(include=["number"]).columns
-        df[num_cols] = df[num_cols].fillna(99)
-
-    # ---------------------------------------------------------
-    # 导出 Report 1
-    # ---------------------------------------------------------
-    print(f"report1: {excel_path1} ...")
-    with pd.ExcelWriter(excel_path1, engine="xlsxwriter") as writer1:
-        round_rules = {}
-        for d in deplist:
-            round_rules[f"{d}"] = 4
-            round_rules[f"P_{d}"] = 4
-        round_rules.update({"up1_vs_dn5": 2, "up3_vs_dn5": 2})
-
-        yr_cols = list(warn_year_df.columns)
-        pandas_to_excel_local(
-            warn_year_df.round(round_rules),
-            writer1,
-            "warn_yr",
-            "A4",
-            yr_cols,
-        )
-
-        mon_cols = list(warn_month_df.columns)
-        pandas_to_excel_local(
-            warn_month_df.round(round_rules),
-            writer1,
-            "warn_mon",
-            "A4",
-            mon_cols,
-        )
-
-        for i in range(start_seg, end_seg + 1):
-            seg_data = char_mon_df[char_mon_df["Segment"] == i]
-            if seg_data.empty:
-                continue
-            sheet_name = f"seg_{i}"
-
-            round_rules = {"Bad_F12M": 4, "bad": 4, "prediction": 4}
-            round_rules.update(
-                {c: 2 for c in seg_data.columns if "char" in c.lower()}
-            )
-
-            all_export_cols = list(seg_data.columns)
-            pandas_to_excel_local(
-                seg_data.round(round_rules),
-                writer1,
-                sheet_name,
-                "A13",
-                all_export_cols,
-            )
-    print("report1完成")
-
-    # ---------------------------------------------------------
-    # 导出 Report 2 (拆分为 2a 和 2b 两个 Excel)
-    # ---------------------------------------------------------
-    report2_tasks = [
-        (excel_path2a, 1, 4),  # 文件2a 负责 Segment 1 - 4
-        (excel_path2b, 5, 8),  # 文件2b 负责 Segment 5 - 8
-    ]
-
-    for file_path, seg_start, seg_end in report2_tasks:
-        print(f"report2: {file_path} (Segment {seg_start}-{seg_end}) ...")
-        with pd.ExcelWriter(file_path, engine="xlsxwriter",engine_kwargs={
-              'options': {'constant_memory': True}}) as writer2:
-            workbook = writer2.book
-            for i in range(seg_start, seg_end + 1):
-                detail_df = rpt_sc_dict.get(i)
-                if detail_df is None:
-                    print(f"找不到 Segment {i} 的数据缓存")
+        if not char_bymon_df.empty:
+            for segment_id in range(1, len(deplist) + 1):
+                data = char_bymon_df.loc[char_bymon_df["Segment"] == segment_id].copy()
+                if data.empty:
                     continue
-
-                detail_df_filtered = detail_df[
-                    detail_df["Segment"].astype(str) == str(i)
-                ].copy()
-
-                if detail_df_filtered.empty:
-                    print(f"过滤后 Segment {i} 的数据为空，请检查输入源！")
-                    continue
-
-                sheet_name = f"data_{i}"
-                ind_bad = deplist[i - 1]
-
-                # Block 列名配置
-                block1_cols = [
-                    "Segment",
-                    "Target",
-                    "Ticket",
-                    "YearMon",
-                    "Year",
-                    "Month",
-                    "D_mobs",
-                    "i_actual",
-                    "i_portfolio",
-                    "SubCategory",
-                    "Close",
-                    "Adj_Close",
-                    "volume",
-                    "CapFloat",
-                    "voting",
-                    "i_up",
-                    "i_dn",
-                    "up1_vs_dn5",
-                    "up3_vs_dn5",
-                ]
-
-                block2_cols = ["yahoo_Sector","yahoo_Industry","Investment_Style","Economic_Moat_adj","Trend","Beta"]
-                block3_cols = ["PE","PB","PS","EIBook","EISale","SaleAsset","AssetBook","ROE","Growth","Profit Growth","Revenue Growth"]
-                block4_cols = [ind_bad] + [
-                    c for c in detail_df_filtered.columns if c.startswith("P_")
-                ]
-                if len(block3_cols) == 1:
-                    block3_cols = [ind_bad] + [f"P_{d}" for d in deplist]
-
-                block5_cols = [
-                    c
-                    for c in detail_df_filtered.columns
-                    if c.startswith("R_P_")
-                ] or [f"R_P_{d}" for d in deplist]
-                block6_cols = [
-                    c
-                    for c in detail_df_filtered.columns
-                    if c.startswith("R_All_P_")
-                ] or [f"R_All_P_{d}" for d in deplist]
-
-                block7_cols = [
-                    c for c in detail_df_filtered.columns if "char" in c.lower()
-                ]
-
-                current_keepvars = keepvar_dict.get(i, [])
-                block8_cols = [
-                    c for c in current_keepvars if c in detail_df_filtered.columns
-                ]
-
-                all_export_cols = (
-                    block1_cols
-                    + block2_cols
-                    + block3_cols
-                    + block4_cols
-                    + block5_cols
-                    + block6_cols
-                    + block7_cols
-                    + block8_cols
+                numeric = data.select_dtypes(include="number").columns
+                data[numeric] = data[numeric].fillna(99)
+                round_rules = {"Bad_F12M": 4, "bad": 4, "prediction": 4}
+                round_rules.update({col: 2 for col in data.columns if "char" in col.lower()})
+                data.round(round_rules).to_excel(
+                    writer, sheet_name=f"seg_{segment_id}", startrow=12, index=False
                 )
+    print("report1完成", flush=True)
 
-                all_export_cols = list(dict.fromkeys(all_export_cols))
-                all_export_cols = [
-                    c for c in all_export_cols if c in detail_df_filtered.columns
-                ]
 
-                export_df = detail_df_filtered[all_export_cols].copy()
+def report2_columns(detail_df, ind_bad, keepvars):
+    columns = [
+        "Segment", "Target", "Ticket", "YearMon", "Year", "Month",
+        "D_mobs", "i_actual", "i_portfolio", "SubCategory", "Close", "Adj_Close",
+        "volume", "CapFloat", "voting", "i_up", "i_dn", "up1_vs_dn5", "up3_vs_dn5",
+        "yahoo_Sector", "yahoo_Industry", "Investment_Style", "Economic_Moat_adj", "Trend", "Beta",
+    ]
+    if CATEGORY == "China":
+        columns.extend([
+            "PE", "PB", "PS", "EIBook", "EISale", "SaleAsset", "AssetBook",
+            "ROE", "Growth", "Profit Growth", "Revenue Growth",
+        ])
+    probability_cols = [ind_bad] + [col for col in detail_df.columns if col.startswith("P_")]
+    columns.extend(probability_cols)
+    for prefix in ("R_P_", "R_All_P_"):
+        columns.extend(col for col in detail_df.columns if col.startswith(prefix))
+    columns.extend(col for col in detail_df.columns if "char" in col.lower())
+    columns.extend(keepvars)
+    return [col for col in dict.fromkeys(columns) if col in detail_df.columns], probability_cols
 
-                # 保留小数位数处理
-                detail_round_rules = {"up1_vs_dn5": 2, "up3_vs_dn5": 2}
-                for col, decimals in detail_round_rules.items():
-                    if col in export_df.columns:
-                        export_df[col] = export_df[col].round(decimals)
 
-                for col in block4_cols:
-                    if col in export_df.columns and pd.api.types.is_numeric_dtype(
-                        export_df[col]
-                    ):
-                        export_df[col] = export_df[col].round(4)
-
-                pandas_to_excel_local(
-                    export_df, writer2, sheet_name, "A13", all_export_cols, OOT=1,
-                )
-
-    print("report 2a & 2b 完成")
+def write_report2(excel_path, outdata_df, sector_df, deplist, keepvar_dict, segment_ids):
+    print(f"report2: {excel_path} ...", flush=True)
+    with report_writer(
+        excel_path, constant_memory=True, tmpdir=str(TMP_PATH), use_zip64=True
+    ) as writer:
+        header_format = None
+        if CATEGORY != "China":
+            header_format = writer.book.add_format({
+                "bold": True, "text_wrap": True, "valign": "top", "border": 1,
+            })
+        for segment_id, detail_df in report_segments(
+            outdata_df, sector_df, deplist, keepvar_dict, segment_ids
+        ):
+            columns, probability_cols = report2_columns(
+                detail_df, deplist[segment_id - 1], keepvar_dict.get(segment_id, [])
+            )
+            decimals = {"up1_vs_dn5": 2, "up3_vs_dn5": 2}
+            decimals.update({col: 4 for col in probability_cols})
+            worksheet = writer.book.add_worksheet(f"data_{segment_id}")
+            worksheet.write_row(12, 0, columns, header_format)
+            row_number = 13
+            # Convert only a batch of rows at a time, then write in worksheet order.
+            for start in range(0, len(detail_df), 2048):
+                batch = detail_df.iloc[start:start + 2048][columns].round(decimals)
+                batch = batch.astype(object).where(batch.notna(), None)
+                for row in batch.itertuples(index=False, name=None):
+                    cells = (
+                        str(value) if isinstance(value, float) and isinf(value) else value
+                        for value in row
+                    )
+                    worksheet.write_row(row_number, 0, cells)
+                    row_number += 1
+            print(f"{excel_path.name}: data_{segment_id} 完成", flush=True)
+    print(f"{excel_path.name} 完成", flush=True)
 
 
 # 基础公共列 (keepvar_gen)
@@ -1294,86 +943,80 @@ BENCHMARKS = getattr(Yahoo_config,f"{CATEGORY}_BENCHMARKS")
 # 忽略除以0和无效值警告，不影响数据
 np.seterr(divide='ignore', invalid='ignore')
 
-if __name__ == "__main__":
-    pathOut = str(Yahoo_config.RUN_OUTPUT_DIR) + "/"
-    end_dt = datetime.strptime(EndDate, '%Y%m')
-    actual_dt = end_dt - relativedelta(months=12)
-    ACTUAL_DATE = max(198001, int(actual_dt.strftime('%Y%m')))
-    print(f"EndDate: {EndDate}")
-    print(f"计算得出的 ACTUAL_DATE: {ACTUAL_DATE}")
+def main():
+    global pathOut
 
-    raw_data = pd.read_feather(pathOut + "sc.Target_Cat_3.feather")
-    score = main_scoring_process(raw_data, int(EndDate), ACTUAL_DATE, PORTFOLIO_LIST)
-
-    out_data_df,out_mon_df,out_year_df = warnSign_batch(
-        df_base=score,
-        deplist=DEPLIST,
-        benchmark_list=BENCHMARKS,
-        end_date=EndDate
+    output = Yahoo_config.RUN_OUTPUT_DIR
+    pathOut = str(output) + "/"
+    market_country = {"TSX": "Canada", "SnP": "US", "China": "China"}
+    market_sector = sector_df.loc[sector_df["Country"] == market_country[CATEGORY]].copy()
+    scored_file = output / f"sc_scored_all_201306_{EndDate}.xlsx"
+    monthly_file = output / f"sc_outMon_201306_{EndDate}.xlsx"
+    yearly_file = output / f"sc_outYear_201306_{EndDate}.xlsx"
+    scored_outputs = [scored_file, monthly_file, yearly_file]
+    scored_outputs.extend(
+        output / "sc.scored_subfolders" / f"sc.scored_{EndDate}_{i}.xlsx"
+        for i in range(1, len(DEPLIST) + 1)
     )
 
-    if CATEGORY == "TSX": sector_df = sector_df[sector_df["Country"] == "Canada"].copy()
-    if CATEGORY == "SnP": sector_df = sector_df[sector_df["Country"] == "US"].copy()
-    if CATEGORY == "China": sector_df = sector_df[sector_df["Country"] == "China"].copy()
+    char_all_file = output / f"sc_char_all_201306_{EndDate}.xlsx"
+    char_month_file = output / f"sc_char_byMon_201306_{EndDate}.xlsx"
+    report1_file = output / f"reporting_1_{EndDate}.xlsx"
+    detail_parts = [("2a", range(1, 5)), ("2b", range(5, 9))] if CATEGORY == "China" else [
+        ("2", range(1, 9))
+    ]
+    missing_details = [
+        (output / f"reporting_{part}_{EndDate}.xlsx", segment_ids)
+        for part, segment_ids in detail_parts
+        if not workbook_is_complete(output / f"reporting_{part}_{EndDate}.xlsx")
+    ]
+    needs_char_all = not workbook_is_complete(char_all_file)
+    needs_char_month = not workbook_is_complete(char_month_file)
+    needs_report1 = not workbook_is_complete(report1_file)
 
-
-    char_all, char_byMon,rpt_sc_dict = reporting_batch(
-        outdata_df=out_data_df,
-        outmon_df=out_mon_df,
-        sector_df=sector_df,
-        deplist=DEPLIST,
-        keepvar_dict=keepvar_dict,
-        oot=1
-    )
-
-    # 单独某个导出Segment
-    # segment_df = rpt_sc_dict.get(2)
-    # if segment_df is not None and not segment_df.empty:
-    #     output_path = pathOut + "filled_segment_2.xlsx"
-    #     segment_df.to_excel(output_path, index=False)
-    #     print(f"已导出至: {output_path}")
-
-    # 遍历字典导出所有 Segment 到独立文件
-    # for key, segment_df in rpt_sc_dict.items():
-    #     if segment_df is not None and not segment_df.empty:
-    #         output_path = f"{pathOut}segment_{key}_check.xlsx"
-    #         segment_df.to_excel(output_path, index=False)
-    #         print(f"已导出至: {output_path}")
-
-    char_all.to_excel(pathOut + f"sc_char_all_201306_{EndDate}.xlsx", index=False)
-    char_byMon.to_excel(pathOut + f"sc_char_byMon_201306_{EndDate}.xlsx", index=False)
-    print("[char_all] 和 [char_byMon] 已生成！")
-
-    if CATEGORY == "China":
-        China_report_to_excel(
-            outyear_df=out_year_df,
-            outmon_df=out_mon_df,
-            char_bymon_df=char_byMon,
-            rpt_sc_dict=rpt_sc_dict,
-            start_seg=1,
-            end_seg=8,
-            keepvar_dict=keepvar_dict,
-            excel_path1 =pathOut + f"reporting_1_{EndDate}.xlsx",
-            excel_path2a=pathOut + f"reporting_2a_{EndDate}.xlsx",  # 导出 data_1 到 data_4
-            excel_path2b=pathOut + f"reporting_2b_{EndDate}.xlsx",  # 导出 data_5 到 data_8
+    if all(workbook_is_complete(file) for file in scored_outputs):
+        print(f"使用 {CATEGORY} {EndDate} 已有评分产物，跳过模型评分", flush=True)
+        if not (needs_char_all or needs_char_month or needs_report1 or missing_details):
+            return
+        out_data_df = (
+            pd.read_excel(scored_file, dtype={"SubCategory": str}, keep_default_na=False, na_values=[""])
+            if needs_char_all or needs_char_month or missing_details else None
         )
+        out_mon_df = pd.read_excel(monthly_file)
+        out_year_df = pd.read_excel(yearly_file) if needs_report1 else None
     else:
-        report_to_excel(
-            outyear_df=out_year_df,
-            outmon_df=out_mon_df,
-            char_bymon_df=char_byMon,
-            rpt_sc_dict=rpt_sc_dict,
-            start_seg=1,
-            end_seg=8,
-            keepvar_dict=keepvar_dict,
-            excel_path1 =pathOut + f"reporting_1_{EndDate}.xlsx",
-            excel_path2=pathOut + f"reporting_2_{EndDate}.xlsx",
+        end_dt = datetime.strptime(EndDate, "%Y%m")
+        actual_dt = end_dt - relativedelta(months=12)
+        actual_date = max(198001, int(actual_dt.strftime("%Y%m")))
+        print(f"EndDate: {EndDate}")
+        print(f"计算得出的 ACTUAL_DATE: {actual_date}")
+        raw_data = pd.read_feather(output / "sc.Target_Cat_3.feather")
+        score = main_scoring_process(raw_data, int(EndDate), actual_date, PORTFOLIO_LIST)
+        del raw_data
+        out_data_df, out_mon_df, out_year_df = warnSign_batch(score, DEPLIST, BENCHMARKS, EndDate)
+        del score
+
+    if needs_char_all or needs_char_month:
+        char_all, char_by_month = reporting_batch(
+            out_data_df, out_mon_df, market_sector, DEPLIST, keepvar_dict, oot=1
         )
+        for needed, file, frame in (
+            (needs_char_all, char_all_file, char_all),
+            (needs_char_month, char_month_file, char_by_month),
+        ):
+            if needed:
+                with report_writer(file) as writer:
+                    frame.to_excel(writer, index=False)
+        print("[char_all] 和 [char_byMon] 已生成！", flush=True)
+    elif needs_report1:
+        char_by_month = pd.read_excel(char_month_file)
 
-    print("Process Completed.")
+    if needs_report1:
+        write_report1(report1_file, out_year_df, out_mon_df, char_by_month, DEPLIST)
+    for path, segment_ids in missing_details:
+        write_report2(path, out_data_df, market_sector, DEPLIST, keepvar_dict, segment_ids)
+    print("Process Completed.", flush=True)
 
 
-
-
-
-
+if __name__ == "__main__":
+    main()
