@@ -1,0 +1,2 @@
+-r requirements-original.txt
+curl_cffi>=0.13.0,<1

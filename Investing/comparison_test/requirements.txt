@@ -1,0 +1,5 @@
+# HTTP comparison only. For the separate browser experiment use requirements-selenium.txt.
+-r requirements-original.txt
+-r requirements-requests.txt
+-r requirements-curl.txt
+-r requirements-httpx.txt
